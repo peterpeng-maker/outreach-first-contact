@@ -14,7 +14,7 @@
 const CONFIG = {
   // 請填入 Google Cloud Console 申請的 OAuth 2.0 用戶端 ID（Web application）
   // 留空時會跳過 aud 檢查（僅建議開發測試階段，正式上線務必填入）
-  GOOGLE_CLIENT_ID: '',
+  GOOGLE_CLIENT_ID: '79043666827-9vcohq6tnfkmd11o1mr17n55g6rnbjgd.apps.googleusercontent.com',
 
   // 額外指定的管理員 Google Email（全小寫）。
   // 試算表擁有者（部署者）預設會自動成為管理員，不需重複填寫。

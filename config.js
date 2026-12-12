@@ -8,5 +8,5 @@
  */
 window.APP_CONFIG = {
   WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbxZirxz06gyzp_fSUpfx6TULRCzXZ89bz1Gg1EM06InAwafeTs6r5oQyZMg_-u6lijk/exec',
-  GOOGLE_CLIENT_ID: '',
+  GOOGLE_CLIENT_ID: '79043666827-9vcohq6tnfkmd11o1mr17n55g6rnbjgd.apps.googleusercontent.com',
 };
