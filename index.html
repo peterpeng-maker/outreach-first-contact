@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>外展第一次接觸紀錄系統</title>
+  <meta name="theme-color" content="#0f766e">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=1.0.0">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- 登入畫面 -->
+  <section id="loginView" class="login-view">
+    <div class="login-card">
+      <div class="login-badge">Outreach First Contact</div>
+      <h1 class="login-title">外展第一次接觸紀錄系統</h1>
+      <p class="login-subtitle">記錄街頭與活動中認識的新朋友，追蹤後續聯繫、逾期提醒與轉入關懷狀態。</p>
+
+      <div id="googleSignInArea" class="signin-area">
+        <div id="googleBtnWrap" class="google-btn-wrap"></div>
+        <p class="signin-hint">請使用您的 Google 帳號登入，首次登入將設定您的夥伴顯示名稱。</p>
+      </div>
+
+      <div id="clientIdNotice" class="setup-notice hidden">
+        <strong>尚未設定 Google 用戶端 ID（GOOGLE_CLIENT_ID）</strong>
+        <p>請先依 <code>gas/SETUP.md</code> 步驟 3 在 Google Cloud Console 取得 OAuth 用戶端 ID，並填入：</p>
+        <ul>
+          <li><code>config.js</code> 的 <code>GOOGLE_CLIENT_ID</code></li>
+          <li><code>gas/Code.gs</code> 的 <code>CONFIG.GOOGLE_CLIENT_ID</code>（並建立新版本部署）</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 首次登入註冊名稱 -->
+  <section id="profileSetupView" class="login-view hidden">
+    <div class="login-card">
+      <div class="login-badge">首次登入設定</div>
+      <h2 class="login-title">設定您的夥伴名稱</h2>
+      <p class="login-subtitle">登入帳號：<strong id="setupEmailText"></strong></p>
+      <form id="profileSetupForm" class="stack-form">
+        <div class="form-group">
+          <label for="setupNameInput">夥伴顯示名稱 <span class="required">*</span></label>
+          <input type="text" id="setupNameInput" maxlength="40" placeholder="例如：Peter / 小明" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="profileSetupSubmitBtn">完成註冊並進入系統</button>
+        <button type="button" class="btn btn-ghost btn-block" id="profileSetupSignOutBtn">改用其他 Google 帳號</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 主系統介面 -->
+  <div id="appShell" class="app-shell hidden">
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand-block">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <div>
+            <h1 class="app-title">外展第一次接觸</h1>
+            <div class="user-meta">
+              <span id="currentUserName"></span>
+              <span id="currentUserRoleBadge" class="role-badge"></span>
+            </div>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-sm btn-ghost" id="editMyNameBtn" title="修改顯示名稱">改名</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="refreshBtn" title="重新整理資料">同步</button>
+          <button type="button" class="btn btn-sm btn-outline" id="signOutBtn">登出</button>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="功能分頁">
+        <button type="button" class="nav-tab active" data-tab="contacts">名單追蹤</button>
+        <button type="button" class="nav-tab admin-only hidden" data-tab="events">活動管理</button>
+        <button type="button" class="nav-tab admin-only hidden" data-tab="partners">夥伴管理</button>
+      </nav>
+    </header>
+
+    <main class="main-content">
+      <!-- 分頁 1：名單追蹤 -->
+      <section id="tabContacts" class="tab-panel active">
+        <div class="stats-strip" id="statsStrip">
+          <button type="button" class="stat-chip active" data-quick-filter="all">
+            <span class="stat-label">全部</span>
+            <strong class="stat-value" id="statAll">0</strong>
+          </button>
+          <button type="button" class="stat-chip stat-warning" data-quick-filter="overdue">
+            <span class="stat-label">超過 7 天</span>
+            <strong class="stat-value" id="statOverdue">0</strong>
+          </button>
+          <button type="button" class="stat-chip" data-quick-filter="待追蹤">
+            <span class="stat-label">待追蹤</span>
+            <strong class="stat-value" id="statPending">0</strong>
+          </button>
+          <button type="button" class="stat-chip stat-success" data-quick-filter="可轉入關懷">
+            <span class="stat-label">可轉入關懷</span>
+            <strong class="stat-value" id="statReady">0</strong>
+          </button>
+          <button type="button" class="stat-chip" data-quick-filter="已轉入">
+            <span class="stat-label">已轉入</span>
+            <strong class="stat-value" id="statTransferred">0</strong>
+          </button>
+          <button type="button" class="stat-chip" data-quick-filter="paused_stopped">
+            <span class="stat-label">暫停 / 停止</span>
+            <strong class="stat-value" id="statInactive">0</strong>
+          </button>
+        </div>
+
+        <div class="toolbar-card">
+          <div class="toolbar-row">
+            <div class="search-box">
+              <input type="search" id="searchInput" placeholder="搜尋稱呼、聯絡方式、備註或接觸夥伴...">
+            </div>
+            <button type="button" class="btn btn-primary" id="newContactBtn">+ 新增新朋友</button>
+          </div>
+          <div class="filter-row">
+            <select id="filterEvent" aria-label="依活動篩選">
+              <option value="">所有活動</option>
+            </select>
+            <select id="filterStatus" aria-label="依狀態篩選">
+              <option value="">所有狀態</option>
+              <option value="overdue">超過 7 天未聯繫</option>
+              <option value="待追蹤">待追蹤</option>
+              <option value="可轉入關懷">可轉入關懷</option>
+              <option value="已轉入">已轉入</option>
+              <option value="暫停">暫停（未回應滿 3 次）</option>
+              <option value="停止追蹤">停止追蹤</option>
+            </select>
+            <select id="filterOwner" class="admin-only hidden" aria-label="依負責夥伴篩選">
+              <option value="">所有負責夥伴</option>
+            </select>
+          </div>
+
+          <div id="adminBatchBar" class="batch-bar admin-only hidden">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="selectAllVisibleCheckbox">
+              <span>全選目前列表</span>
+            </label>
+            <div class="batch-actions">
+              <span id="selectedCountText" class="muted-text">已選 0 筆</span>
+              <button type="button" class="btn btn-sm btn-outline" id="openReassignBtn" disabled>批次改派負責夥伴</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="contactList" class="contact-list"></div>
+      </section>
+
+      <!-- 分頁 2：活動管理（管理員） -->
+      <section id="tabEvents" class="tab-panel hidden">
+        <div class="section-header">
+          <div>
+            <h2>活動清單管理</h2>
+            <p class="muted-text">管理外展活動名稱與啟用狀態，供現場夥伴登記新朋友時選擇。</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="newEventBtn">+ 新增活動</button>
+        </div>
+        <div id="eventList" class="card-grid"></div>
+      </section>
+
+      <!-- 分頁 3：夥伴管理（管理員） -->
+      <section id="tabPartners" class="tab-panel hidden">
+        <div class="section-header">
+          <div>
+            <h2>夥伴與權限管理</h2>
+            <p class="muted-text">設定夥伴權限（管理員 / 一般夥伴）或停用離隊帳號。</p>
+          </div>
+        </div>
+        <div id="partnerList" class="card-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: 新增 / 編輯新朋友 -->
+  <div id="contactFormModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="contactFormTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="contactFormTitle">新增新朋友</h3>
+        <button type="button" class="icon-close" data-close-modal="contactFormModal" aria-label="關閉">&times;</button>
+      </div>
+      <form id="contactForm" class="modal-body stack-form">
+        <input type="hidden" id="cfContactId">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="cfNickname">新朋友稱呼 <span class="required">*</span></label>
+            <input type="text" id="cfNickname" maxlength="60" placeholder="例如：小華 / Kevin" required>
+          </div>
+          <div class="form-group">
+            <label for="cfContactDate">接觸日期 <span class="required">*</span></label>
+            <input type="date" id="cfContactDate" required>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="cfEventId">外展活動 <span class="required">*</span></label>
+            <select id="cfEventId" required></select>
+          </div>
+          <div class="form-group">
+            <label for="cfChannel">聯絡管道 <span class="required">*</span></label>
+            <select id="cfChannel" required>
+              <option value="已加 LINE 好友">已加 LINE 好友</option>
+              <option value="LINE ID">LINE ID</option>
+              <option value="手機號碼">手機號碼</option>
+              <option value="Instagram">Instagram</option>
+              <option value="Email">Email</option>
+              <option value="其他">其他</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="cfContactInfo">聯絡資訊 <span id="cfContactInfoReq" class="required hidden">*</span></label>
+          <input type="text" id="cfContactInfo" maxlength="120" placeholder="手機、LINE ID、IG 帳號或 Email（選「已加 LINE 好友」可免填）">
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="cfContactPartnerName">現場接觸夥伴</label>
+            <input type="text" id="cfContactPartnerName" maxlength="40" placeholder="在現場搭話的夥伴名稱">
+          </div>
+          <div class="form-group">
+            <label for="cfOwnerId">負責後續追蹤夥伴</label>
+            <select id="cfOwnerId"></select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="checkbox-inline consent-box">
+            <input type="checkbox" id="cfConsent" checked>
+            <span>新朋友同意後續保持聯繫（若未勾選將標記為「停止追蹤」）</span>
+          </label>
+        </div>
+
+        <div class="form-group">
+          <label for="cfNotes">現場認識備註</label>
+          <textarea id="cfNotes" rows="3" maxlength="500" placeholder="例如：喜歡音樂、住在附近、聊到工作或生活需求..."></textarea>
+        </div>
+
+        <div id="duplicateWarningBox" class="duplicate-warning hidden">
+          <div class="duplicate-title">偵測到疑似重複的新朋友資料</div>
+          <ul id="duplicateList" class="duplicate-list"></ul>
+          <div class="duplicate-actions">
+            <button type="button" class="btn btn-sm btn-warning" id="forceCreateBtn">確認不同人，仍要新增</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="contactFormModal">取消</button>
+          <button type="submit" class="btn btn-primary" id="cfSubmitBtn">儲存資料</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: 新朋友詳情與追蹤紀錄 -->
+  <div id="contactDetailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailNickname">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <div class="detail-title-row">
+            <h3 id="detailNickname"></h3>
+            <span id="detailStatusBadge" class="status-badge"></span>
+            <span id="detailOverdueBadge" class="overdue-badge hidden">超過 7 天未聯繫</span>
+          </div>
+          <div id="detailSubMeta" class="muted-text"></div>
+        </div>
+        <button type="button" class="icon-close" data-close-modal="contactDetailModal" aria-label="關閉">&times;</button>
+      </div>
+
+      <div class="modal-body detail-body">
+        <div class="detail-info-grid" id="detailInfoGrid"></div>
+
+        <div class="detail-action-bar">
+          <button type="button" class="btn btn-sm btn-outline" id="detailEditBtn">編輯基本資料</button>
+          <button type="button" class="btn btn-sm btn-success hidden" id="detailTransferBtn">標記已轉入關懷系統</button>
+          <button type="button" class="btn btn-sm btn-outline hidden" id="detailUndoTransferBtn">取消已轉入標記</button>
+          <button type="button" class="btn btn-sm btn-danger-outline" id="detailDeleteBtn">刪除此筆名單</button>
+        </div>
+
+        <hr class="divider">
+
+        <div class="followup-section">
+          <div class="followup-header">
+            <h4 id="logFormHeading">新增聯繫紀錄</h4>
+            <button type="button" class="btn btn-sm btn-ghost hidden" id="cancelLogEditBtn">取消編輯紀錄</button>
+          </div>
+          <form id="followupForm" class="followup-form">
+            <input type="hidden" id="lfLogId">
+            <div class="form-grid-3">
+              <div class="form-group">
+                <label for="lfDate">聯繫日期</label>
+                <input type="date" id="lfDate" required>
+              </div>
+              <div class="form-group">
+                <label for="lfMethod">聯繫方式</label>
+                <select id="lfMethod" required>
+                  <option value="LINE 訊息">LINE 訊息</option>
+                  <option value="電話">電話</option>
+                  <option value="IG 私訊">IG 私訊</option>
+                  <option value="簡訊">簡訊</option>
+                  <option value="Email">Email</option>
+                  <option value="見面">見面</option>
+                  <option value="其他">其他</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="lfOutcome">聯繫結果</label>
+                <select id="lfOutcome" required>
+                  <option value="成功聯繫">成功聯繫</option>
+                  <option value="未回應">未回應</option>
+                  <option value="不想再被聯絡">不想再被聯絡</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="lfSummary">聯繫摘要</label>
+              <textarea id="lfSummary" rows="2" maxlength="500" placeholder="簡短記錄互動內容或對方回應..."></textarea>
+            </div>
+            <div class="followup-submit-row">
+              <button type="submit" class="btn btn-primary btn-sm" id="lfSubmitBtn">新增聯繫紀錄</button>
+            </div>
+          </form>
+
+          <h4 class="timeline-title">歷史聯繫紀錄</h4>
+          <div id="detailTimeline" class="timeline-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: 批次改派負責夥伴（管理員） -->
+  <div id="reassignModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reassignModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="reassignModalTitle">批次改派負責夥伴</h3>
+        <button type="button" class="icon-close" data-close-modal="reassignModal" aria-label="關閉">&times;</button>
+      </div>
+      <form id="reassignForm" class="modal-body stack-form">
+        <p id="reassignSummaryText" class="muted-text"></p>
+        <div class="form-group">
+          <label for="reassignOwnerSelect">指派給夥伴</label>
+          <select id="reassignOwnerSelect" required></select>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="reassignModal">取消</button>
+          <button type="submit" class="btn btn-primary" id="reassignSubmitBtn">確認改派</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: 新增 / 編輯活動（管理員） -->
+  <div id="eventFormModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="eventFormTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="eventFormTitle">新增活動</h3>
+        <button type="button" class="icon-close" data-close-modal="eventFormModal" aria-label="關閉">&times;</button>
+      </div>
+      <form id="eventForm" class="modal-body stack-form">
+        <input type="hidden" id="efEventId">
+        <div class="form-group">
+          <label for="efEventName">活動名稱 <span class="required">*</span></label>
+          <input type="text" id="efEventName" maxlength="80" placeholder="例如：聖誕街頭外展" required>
+        </div>
+        <div class="form-group">
+          <label for="efEventDate">活動日期</label>
+          <input type="date" id="efEventDate" required>
+        </div>
+        <div class="form-group">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="efIsActive" checked>
+            <span>啟用中（夥伴登記名單時可選）</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="eventFormModal">取消</button>
+          <button type="submit" class="btn btn-primary" id="efSubmitBtn">儲存活動</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: 修改我的顯示名稱 -->
+  <div id="editNameModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editNameTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="editNameTitle">修改我的顯示名稱</h3>
+        <button type="button" class="icon-close" data-close-modal="editNameModal" aria-label="關閉">&times;</button>
+      </div>
+      <form id="editNameForm" class="modal-body stack-form">
+        <div class="form-group">
+          <label for="myNewNameInput">夥伴顯示名稱 <span class="required">*</span></label>
+          <input type="text" id="myNewNameInput" maxlength="40" required>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="editNameModal">取消</button>
+          <button type="submit" class="btn btn-primary" id="editNameSubmitBtn">儲存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="config.js?v=1.0.0"></script>
+  <script src="app.js?v=1.0.0"></script>
+</body>
+</html>
