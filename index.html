@@ -4,15 +4,36 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>外展第一次接觸紀錄系統</title>
+
+  <!-- Cross-Platform PWA & Mobile Meta Tags -->
   <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="外展接觸紀錄">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.0.0">
+  <link rel="stylesheet" href="style.css?v=1.2.0">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- 載入遮罩（驗證或同步時顯示） -->
+  <div id="loadingOverlay" class="loading-overlay hidden" role="status" aria-live="polite">
+    <div class="loading-box">
+      <div class="spinner" aria-hidden="true"></div>
+      <span id="loadingText">載入資料中...</span>
+    </div>
+  </div>
 
   <!-- 登入畫面 -->
   <section id="loginView" class="login-view">
@@ -21,8 +42,27 @@
       <h1 class="login-title">外展第一次接觸紀錄系統</h1>
       <p class="login-subtitle">記錄街頭與活動中認識的新朋友，追蹤後續聯繫、逾期提醒與轉入關懷狀態。</p>
 
+      <!-- App 內建瀏覽器（LINE / FB / IG）提醒 -->
+      <div id="inAppBrowserNotice" class="inapp-notice hidden">
+        <strong>偵測到使用 App 內建瀏覽器</strong>
+        <p>LINE、Facebook 或 Instagram 內建瀏覽器可能會阻擋 Google 安全登入。請點右上角或右下角選單，選擇「以預設瀏覽器開啟（Safari / Chrome）」。</p>
+        <button type="button" class="btn btn-sm btn-outline btn-block" id="copyAppUrlBtn">複製系統網址，改用 Safari / Chrome 開啟</button>
+      </div>
+
       <div id="googleSignInArea" class="signin-area">
         <div id="googleBtnWrap" class="google-btn-wrap"></div>
+        <button type="button" id="googleRedirectBtn" class="google-redirect-btn hidden">
+          <svg class="google-g-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+          </svg>
+          <span>使用 Google 帳號登入</span>
+        </button>
+        <button type="button" id="googleRedirectFallbackBtn" class="btn btn-sm btn-ghost signin-fallback-btn hidden">
+          登入視窗空白或異常？改用全頁跳轉登入
+        </button>
         <p class="signin-hint">請使用您的 Google 帳號登入，首次登入將設定您的夥伴顯示名稱。</p>
       </div>
 
@@ -33,6 +73,11 @@
           <li><code>config.js</code> 的 <code>GOOGLE_CLIENT_ID</code></li>
           <li><code>gas/Code.gs</code> 的 <code>CONFIG.GOOGLE_CLIENT_ID</code>（並建立新版本部署）</li>
         </ul>
+      </div>
+
+      <div class="login-platform-bar">
+        <span class="muted-text">支援手機、平板、電腦瀏覽器與主畫面安裝</span>
+        <button type="button" class="btn btn-sm btn-ghost hidden" id="installAppLoginBtn">安裝到裝置</button>
       </div>
     </div>
   </section>
@@ -46,7 +91,7 @@
       <form id="profileSetupForm" class="stack-form">
         <div class="form-group">
           <label for="setupNameInput">夥伴顯示名稱 <span class="required">*</span></label>
-          <input type="text" id="setupNameInput" maxlength="40" placeholder="例如：Peter / 小明" required>
+          <input type="text" id="setupNameInput" maxlength="40" placeholder="例如：Peter / 小明" autocomplete="name" required>
         </div>
         <button type="submit" class="btn btn-primary btn-block" id="profileSetupSubmitBtn">完成註冊並進入系統</button>
         <button type="button" class="btn btn-ghost btn-block" id="profileSetupSignOutBtn">改用其他 Google 帳號</button>
@@ -60,15 +105,16 @@
       <div class="header-inner">
         <div class="brand-block">
           <span class="brand-dot" aria-hidden="true"></span>
-          <div>
+          <div class="brand-text">
             <h1 class="app-title">外展第一次接觸</h1>
             <div class="user-meta">
-              <span id="currentUserName"></span>
+              <span id="currentUserName" class="user-name-text"></span>
               <span id="currentUserRoleBadge" class="role-badge"></span>
             </div>
           </div>
         </div>
         <div class="header-actions">
+          <button type="button" class="btn btn-sm btn-ghost hidden" id="installAppHeaderBtn" title="安裝為桌面或手機 App">安裝</button>
           <button type="button" class="btn btn-sm btn-ghost" id="editMyNameBtn" title="修改顯示名稱">改名</button>
           <button type="button" class="btn btn-sm btn-ghost" id="refreshBtn" title="重新整理資料">同步</button>
           <button type="button" class="btn btn-sm btn-outline" id="signOutBtn">登出</button>
@@ -85,7 +131,7 @@
     <main class="main-content">
       <!-- 分頁 1：名單追蹤 -->
       <section id="tabContacts" class="tab-panel active">
-        <div class="stats-strip" id="statsStrip">
+        <div class="stats-strip" id="statsStrip" role="region" aria-label="狀態統計">
           <button type="button" class="stat-chip active" data-quick-filter="all">
             <span class="stat-label">全部</span>
             <strong class="stat-value" id="statAll">0</strong>
@@ -115,9 +161,9 @@
         <div class="toolbar-card">
           <div class="toolbar-row">
             <div class="search-box">
-              <input type="search" id="searchInput" placeholder="搜尋稱呼、聯絡方式、備註或接觸夥伴...">
+              <input type="search" id="searchInput" enterkeyhint="search" autocomplete="off" placeholder="搜尋稱呼、聯絡方式、備註或接觸夥伴...">
             </div>
-            <button type="button" class="btn btn-primary" id="newContactBtn">+ 新增新朋友</button>
+            <button type="button" class="btn btn-primary toolbar-add-btn" id="newContactBtn">+ 新增新朋友</button>
           </div>
           <div class="filter-row">
             <select id="filterEvent" aria-label="依活動篩選">
@@ -135,6 +181,11 @@
             <select id="filterOwner" class="admin-only hidden" aria-label="依負責夥伴篩選">
               <option value="">所有負責夥伴</option>
             </select>
+          </div>
+
+          <div id="filterResultBar" class="filter-result-bar hidden">
+            <span id="filterResultMeta" class="muted-text"></span>
+            <button type="button" class="btn btn-sm btn-ghost" id="clearFiltersBtn">清除篩選</button>
           </div>
 
           <div id="adminBatchBar" class="batch-bar admin-only hidden">
@@ -175,6 +226,12 @@
         <div id="partnerList" class="card-grid"></div>
       </section>
     </main>
+
+    <!-- 手機版懸浮快速新增按鈕 -->
+    <button type="button" class="mobile-fab" id="mobileNewContactFab" aria-label="新增新朋友">
+      <span class="mobile-fab-plus" aria-hidden="true">+</span>
+      <span>新增新朋友</span>
+    </button>
   </div>
 
   <!-- Modal: 新增 / 編輯新朋友 -->
@@ -189,7 +246,7 @@
         <div class="form-grid">
           <div class="form-group">
             <label for="cfNickname">新朋友稱呼 <span class="required">*</span></label>
-            <input type="text" id="cfNickname" maxlength="60" placeholder="例如：小華 / Kevin" required>
+            <input type="text" id="cfNickname" maxlength="60" autocomplete="off" placeholder="例如：小華 / Kevin" required>
           </div>
           <div class="form-group">
             <label for="cfContactDate">接觸日期 <span class="required">*</span></label>
@@ -217,13 +274,13 @@
 
         <div class="form-group">
           <label for="cfContactInfo">聯絡資訊 <span id="cfContactInfoReq" class="required hidden">*</span></label>
-          <input type="text" id="cfContactInfo" maxlength="120" placeholder="手機、LINE ID、IG 帳號或 Email（選「已加 LINE 好友」可免填）">
+          <input type="text" id="cfContactInfo" maxlength="120" autocomplete="off" placeholder="手機、LINE ID、IG 帳號或 Email（選「已加 LINE 好友」可免填）">
         </div>
 
         <div class="form-grid">
           <div class="form-group">
             <label for="cfContactPartnerName">現場接觸夥伴</label>
-            <input type="text" id="cfContactPartnerName" maxlength="40" placeholder="在現場搭話的夥伴名稱">
+            <input type="text" id="cfContactPartnerName" maxlength="40" autocomplete="off" placeholder="在現場搭話的夥伴名稱">
           </div>
           <div class="form-group">
             <label for="cfOwnerId">負責後續追蹤夥伴</label>
@@ -263,7 +320,7 @@
   <div id="contactDetailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailNickname">
     <div class="modal-card modal-lg">
       <div class="modal-header">
-        <div>
+        <div class="modal-header-main">
           <div class="detail-title-row">
             <h3 id="detailNickname"></h3>
             <span id="detailStatusBadge" class="status-badge"></span>
@@ -276,6 +333,8 @@
 
       <div class="modal-body detail-body">
         <div class="detail-info-grid" id="detailInfoGrid"></div>
+
+        <div id="detailQuickContactBar" class="detail-quick-bar hidden"></div>
 
         <div class="detail-action-bar">
           <button type="button" class="btn btn-sm btn-outline" id="detailEditBtn">編輯基本資料</button>
@@ -397,7 +456,7 @@
       <form id="editNameForm" class="modal-body stack-form">
         <div class="form-group">
           <label for="myNewNameInput">夥伴顯示名稱 <span class="required">*</span></label>
-          <input type="text" id="myNewNameInput" maxlength="40" required>
+          <input type="text" id="myNewNameInput" maxlength="40" autocomplete="name" required>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="editNameModal">取消</button>
@@ -407,7 +466,7 @@
     </div>
   </div>
 
-  <script src="config.js?v=1.0.0"></script>
-  <script src="app.js?v=1.0.0"></script>
+  <script src="config.js?v=1.2.0"></script>
+  <script src="app.js?v=1.2.0"></script>
 </body>
 </html>

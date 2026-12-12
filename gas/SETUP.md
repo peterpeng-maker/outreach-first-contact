@@ -30,6 +30,9 @@
    - **已授權的 JavaScript 來源** 請加入：
      - 本機測試：`http://localhost:5500` 或 `http://127.0.0.1:5500`（依您本地預覽埠號）
      - 正式上線：`https://peterpeng-maker.github.io`
+   - **已授權的重新導向 URI** 請加入（手機與 PWA 跳轉登入必要設定，避免兩步驟驗證彈窗卡在空白畫面）：
+     - 本機測試：`http://localhost:5500/` 或 `http://127.0.0.1:5500/`
+     - 正式上線：`https://peterpeng-maker.github.io/outreach-first-contact/`
 4. 建立後複製 **「用戶端 ID」**（格式類似 `123456789-xxxx.apps.googleusercontent.com`）。
 5. 將這串用戶端 ID 同時填入：
    - Apps Script 的 `Code.gs` → `CONFIG.GOOGLE_CLIENT_ID`，然後按 **「部署」→「管理部署作業」→ 編輯（鉛筆）→ 版本選「建立新版本」→「部署」**。

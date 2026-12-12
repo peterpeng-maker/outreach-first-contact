@@ -2,9 +2,33 @@
   'use strict';
 
   const STORAGE_TOKEN_KEY = 'outreach_first_contact_id_token';
+  const OAUTH_STATE_KEY = 'outreach_first_contact_oauth_state';
+  const OAUTH_NONCE_KEY = 'outreach_first_contact_oauth_nonce';
+
+  function readStoredToken() {
+    try {
+      return localStorage.getItem(STORAGE_TOKEN_KEY) || sessionStorage.getItem(STORAGE_TOKEN_KEY) || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function writeStoredToken(token) {
+    try {
+      if (token) {
+        localStorage.setItem(STORAGE_TOKEN_KEY, token);
+        sessionStorage.setItem(STORAGE_TOKEN_KEY, token);
+      } else {
+        localStorage.removeItem(STORAGE_TOKEN_KEY);
+        sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+      }
+    } catch (_) {
+      // Ignore storage quota / private mode restrictions
+    }
+  }
 
   const state = {
-    idToken: sessionStorage.getItem(STORAGE_TOKEN_KEY) || '',
+    idToken: readStoredToken(),
     today: '',
     user: null,
     events: [],
@@ -16,6 +40,7 @@
     activeDetailContactId: null,
     pendingContactPayload: null,
     gsiInitialized: false,
+    deferredInstallPrompt: null,
   };
 
   const els = {};
@@ -23,10 +48,17 @@
   function cacheElements() {
     const ids = [
       'toastContainer',
+      'loadingOverlay',
+      'loadingText',
       'loginView',
+      'inAppBrowserNotice',
+      'copyAppUrlBtn',
       'googleSignInArea',
       'googleBtnWrap',
+      'googleRedirectBtn',
+      'googleRedirectFallbackBtn',
       'clientIdNotice',
+      'installAppLoginBtn',
       'profileSetupView',
       'setupEmailText',
       'profileSetupForm',
@@ -36,6 +68,7 @@
       'appShell',
       'currentUserName',
       'currentUserRoleBadge',
+      'installAppHeaderBtn',
       'editMyNameBtn',
       'refreshBtn',
       'signOutBtn',
@@ -50,9 +83,13 @@
       'statInactive',
       'searchInput',
       'newContactBtn',
+      'mobileNewContactFab',
       'filterEvent',
       'filterStatus',
       'filterOwner',
+      'filterResultBar',
+      'filterResultMeta',
+      'clearFiltersBtn',
       'adminBatchBar',
       'selectAllVisibleCheckbox',
       'selectedCountText',
@@ -85,6 +122,7 @@
       'detailOverdueBadge',
       'detailSubMeta',
       'detailInfoGrid',
+      'detailQuickContactBar',
       'detailEditBtn',
       'detailTransferBtn',
       'detailUndoTransferBtn',
@@ -145,6 +183,100 @@
     }, 3600);
   }
 
+  function setLoading(visible, text) {
+    if (!els.loadingOverlay) return;
+    els.loadingText.textContent = text || '載入資料中...';
+    els.loadingOverlay.classList.toggle('hidden', !visible);
+  }
+
+  async function copyToClipboard(text) {
+    const value = String(text || '');
+    if (!value) return false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch (_) {
+      // Fallback below
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function parseJwtPayload(token) {
+    if (!token) return null;
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return null;
+      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const jsonStr =
+        typeof TextDecoder !== 'undefined'
+          ? new TextDecoder('utf-8').decode(bytes)
+          : decodeURIComponent(escape(binary));
+      return JSON.parse(jsonStr);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isTokenExpired(token) {
+    const payload = parseJwtPayload(token);
+    if (!payload) return true;
+    if (!payload.exp) return false;
+    const nowSec = Math.floor(Date.now() / 1000);
+    return payload.exp <= nowSec + 60;
+  }
+
+  function isInAppBrowser() {
+    const ua = navigator.userAgent || '';
+    return /Line\/|FBAN|FBAV|Instagram|MicroMessenger|; wv\)/i.test(ua);
+  }
+
+  function isIosSafari() {
+    const ua = navigator.userAgent || '';
+    const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isWebkit = /WebKit/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+    return isIos && isWebkit;
+  }
+
+  function isStandaloneMode() {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function isMobileOrStandalone() {
+    if (isStandaloneMode()) return true;
+    const ua = navigator.userAgent || '';
+    if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua)) {
+      return true;
+    }
+    if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
+      return true;
+    }
+    return false;
+  }
+
   function todayLocalStr() {
     if (state.today) return state.today;
     const now = new Date();
@@ -160,11 +292,17 @@
       throw new Error('尚未設定 WEB_APP_URL');
     }
 
+    if (isTokenExpired(state.idToken)) {
+      handleExpiredSession();
+      throw new Error('Google 登入驗證已過期，請重新登入');
+    }
+
     const body = Object.assign({ action, idToken: state.idToken }, payload || {});
     const resp = await fetch(cfg.WEB_APP_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(body),
+      redirect: 'follow',
     });
 
     if (!resp.ok) {
@@ -180,9 +318,11 @@
 
   function handleExpiredSession() {
     state.idToken = '';
-    sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+    writeStoredToken('');
     state.user = null;
+    closeAllModals();
     showView('login');
+    initGoogleSignIn();
     showToast('登入已過期，請重新登入 Google 帳號', 'error');
   }
 
@@ -190,23 +330,213 @@
     els.loginView.classList.toggle('hidden', viewName !== 'login');
     els.profileSetupView.classList.toggle('hidden', viewName !== 'setup');
     els.appShell.classList.toggle('hidden', viewName !== 'app');
+    updateMobileFabVisibility();
+  }
+
+  function syncBodyModalLock() {
+    const hasOpen = document.querySelector('.modal-backdrop:not(.hidden)') !== null;
+    document.body.classList.toggle('modal-open', hasOpen);
   }
 
   function openModal(modalId) {
     const modal = document.getElementById(modalId);
-    if (modal) modal.classList.remove('hidden');
+    if (modal) {
+      modal.classList.remove('hidden');
+      syncBodyModalLock();
+    }
   }
 
   function closeModal(modalId) {
     const modal = document.getElementById(modalId);
-    if (modal) modal.classList.add('hidden');
+    if (modal) {
+      modal.classList.add('hidden');
+      syncBodyModalLock();
+    }
+  }
+
+  function closeAllModals() {
+    document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
+    syncBodyModalLock();
+  }
+
+  function updateMobileFabVisibility() {
+    if (!els.mobileNewContactFab) return;
+    const inApp = !els.appShell.classList.contains('hidden');
+    const onContacts = state.activeTab === 'contacts';
+    els.mobileNewContactFab.classList.toggle('is-visible', inApp && onContacts);
+  }
+
+  // =========================================================================
+  // PWA & Platform Install
+  // =========================================================================
+
+  function registerServiceWorker() {
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // Non-critical if SW registration fails
+      });
+    }
+  }
+
+  function updateInstallButtons() {
+    const canInstallPrompt = Boolean(state.deferredInstallPrompt);
+    const canShowIosHint = !isStandaloneMode() && isIosSafari();
+    const showInstall = canInstallPrompt || canShowIosHint;
+    if (els.installAppLoginBtn) els.installAppLoginBtn.classList.toggle('hidden', !showInstall);
+    if (els.installAppHeaderBtn) els.installAppHeaderBtn.classList.toggle('hidden', !showInstall);
+  }
+
+  async function triggerInstallApp() {
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      const choice = await state.deferredInstallPrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        state.deferredInstallPrompt = null;
+        updateInstallButtons();
+      }
+      return;
+    }
+    if (isIosSafari() && !isStandaloneMode()) {
+      showToast('請點 Safari 工具列的「分享」圖示，再選「加入主畫面」即可安裝', 'success');
+    }
   }
 
   // =========================================================================
   // Auth & Bootstrap
   // =========================================================================
 
+  function getOAuthRedirectUri() {
+    const url = new URL(window.location.href);
+    url.hash = '';
+    url.search = '';
+    url.pathname = url.pathname.replace(/index\.html$/i, '');
+    if (!url.pathname.endsWith('/')) {
+      url.pathname += '/';
+    }
+    return url.toString();
+  }
+
+  function generateRandomToken(byteLen) {
+    const len = byteLen || 16;
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(len);
+      window.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    return Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+
+  function readTempStorage(key) {
+    try {
+      return sessionStorage.getItem(key) || localStorage.getItem(key) || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function writeTempStorage(key, value) {
+    try {
+      if (value) {
+        sessionStorage.setItem(key, value);
+        localStorage.setItem(key, value);
+      } else {
+        sessionStorage.removeItem(key);
+        localStorage.removeItem(key);
+      }
+    } catch (_) {
+      // Ignore storage restrictions
+    }
+  }
+
+  function startGoogleRedirectSignIn() {
+    const cfg = getConfig();
+    if (!cfg.GOOGLE_CLIENT_ID) {
+      showToast('尚未設定 GOOGLE_CLIENT_ID', 'error');
+      return;
+    }
+    const oauthState = generateRandomToken(16);
+    const oauthNonce = generateRandomToken(16);
+    writeTempStorage(OAUTH_STATE_KEY, oauthState);
+    writeTempStorage(OAUTH_NONCE_KEY, oauthNonce);
+
+    const params = new URLSearchParams({
+      client_id: cfg.GOOGLE_CLIENT_ID,
+      redirect_uri: getOAuthRedirectUri(),
+      response_type: 'id_token',
+      scope: 'openid email profile',
+      nonce: oauthNonce,
+      state: oauthState,
+      prompt: 'select_account',
+    });
+    window.location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + params.toString());
+  }
+
+  function consumeOAuthRedirectCallback() {
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    const hasAuthHash =
+      hash.includes('id_token=') || hash.includes('error=') || hash.includes('state=');
+    const searchParams = new URLSearchParams(search);
+    const searchError = searchParams.get('error');
+
+    if (!hasAuthHash && !searchError) {
+      return { token: '', error: '' };
+    }
+
+    const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
+    const idToken = hashParams.get('id_token') || '';
+    const returnedState = hashParams.get('state') || '';
+    const errorCode = hashParams.get('error') || searchError || '';
+    const errorDesc =
+      hashParams.get('error_description') || searchParams.get('error_description') || '';
+
+    const expectedState = readTempStorage(OAUTH_STATE_KEY);
+    const expectedNonce = readTempStorage(OAUTH_NONCE_KEY);
+    writeTempStorage(OAUTH_STATE_KEY, '');
+    writeTempStorage(OAUTH_NONCE_KEY, '');
+
+    try {
+      const cleanUrl = window.location.pathname + (searchError ? '' : window.location.search);
+      window.history.replaceState(null, '', cleanUrl || './');
+    } catch (_) {
+      // Ignore history restrictions
+    }
+
+    if (errorCode) {
+      if (errorCode === 'access_denied') {
+        return { token: '', error: '已取消 Google 登入' };
+      }
+      return {
+        token: '',
+        error: 'Google 登入失敗：' + (errorDesc || errorCode),
+      };
+    }
+
+    if (!idToken) {
+      return { token: '', error: '' };
+    }
+
+    if (expectedState && returnedState !== expectedState) {
+      return { token: '', error: 'Google 登入驗證狀態不符，請重新登入' };
+    }
+
+    const payload = parseJwtPayload(idToken);
+    const cfg = getConfig();
+    if (!payload || (cfg.GOOGLE_CLIENT_ID && payload.aud !== cfg.GOOGLE_CLIENT_ID)) {
+      return { token: '', error: 'Google 登入憑證無效，請重試' };
+    }
+    if (expectedNonce && payload.nonce !== expectedNonce) {
+      return { token: '', error: 'Google 登入安全性驗證未通過，請重試' };
+    }
+
+    return { token: idToken, error: '' };
+  }
+
   function initGoogleSignIn() {
+    if (els.inAppBrowserNotice) {
+      els.inAppBrowserNotice.classList.toggle('hidden', !isInAppBrowser());
+    }
+
     const cfg = getConfig();
     if (!cfg.GOOGLE_CLIENT_ID) {
       els.googleSignInArea.classList.add('hidden');
@@ -217,8 +547,29 @@
     els.googleSignInArea.classList.remove('hidden');
     els.clientIdNotice.classList.add('hidden');
 
+    // On mobile browsers & standalone PWAs, full-page OAuth redirect avoids
+    // GIS popup / 2-step verification getting stuck on a blank gsi/transform page.
+    if (isMobileOrStandalone()) {
+      els.googleBtnWrap.classList.add('hidden');
+      if (els.googleRedirectBtn) els.googleRedirectBtn.classList.remove('hidden');
+      if (els.googleRedirectFallbackBtn) els.googleRedirectFallbackBtn.classList.add('hidden');
+      return;
+    }
+
+    els.googleBtnWrap.classList.remove('hidden');
+    if (els.googleRedirectBtn) els.googleRedirectBtn.classList.add('hidden');
+    if (els.googleRedirectFallbackBtn) els.googleRedirectFallbackBtn.classList.remove('hidden');
+
+    let attempts = 0;
     const tryInit = () => {
       if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+        attempts += 1;
+        if (attempts >= 20) {
+          els.googleBtnWrap.classList.add('hidden');
+          if (els.googleRedirectBtn) els.googleRedirectBtn.classList.remove('hidden');
+          if (els.googleRedirectFallbackBtn) els.googleRedirectFallbackBtn.classList.add('hidden');
+          return;
+        }
         setTimeout(tryInit, 200);
         return;
       }
@@ -229,13 +580,15 @@
         });
         state.gsiInitialized = true;
       }
+      const wrapW = els.googleBtnWrap.clientWidth || 280;
+      const btnWidth = Math.max(200, Math.min(280, wrapW));
       els.googleBtnWrap.innerHTML = '';
       window.google.accounts.id.renderButton(els.googleBtnWrap, {
         theme: 'outline',
         size: 'large',
         text: 'signin_with',
         shape: 'pill',
-        width: 260,
+        width: btnWidth,
       });
     };
 
@@ -248,20 +601,25 @@
       return;
     }
     state.idToken = response.credential;
-    sessionStorage.setItem(STORAGE_TOKEN_KEY, state.idToken);
+    writeStoredToken(state.idToken);
     await loadBootstrap();
   }
 
   async function loadBootstrap() {
-    if (!state.idToken) {
+    if (!state.idToken || isTokenExpired(state.idToken)) {
+      state.idToken = '';
+      writeStoredToken('');
       showView('login');
+      initGoogleSignIn();
       return;
     }
+    setLoading(true, '同步最新資料中...');
     try {
       const res = await apiCall('bootstrap');
       if (!res.ok) {
         showToast(res.error || '載入資料失敗', 'error');
         showView('login');
+        initGoogleSignIn();
         return;
       }
       if (res.needsProfile) {
@@ -275,6 +633,9 @@
     } catch (err) {
       showToast(err.message || '無法連線後端 API', 'error');
       showView('login');
+      initGoogleSignIn();
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -291,11 +652,12 @@
 
   function signOut() {
     state.idToken = '';
-    sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+    writeStoredToken('');
     state.user = null;
     state.contacts = [];
     state.logs = [];
     state.selectedContactIds.clear();
+    closeAllModals();
     if (window.google && window.google.accounts && window.google.accounts.id) {
       window.google.accounts.id.disableAutoSelect();
     }
@@ -388,6 +750,26 @@
     els.statInactive.textContent = inactive;
   }
 
+  function hasActiveFilters() {
+    return Boolean(
+      els.searchInput.value.trim() ||
+        els.filterEvent.value ||
+        els.filterStatus.value ||
+        (isAdmin() && els.filterOwner.value)
+    );
+  }
+
+  function clearAllFilters() {
+    els.searchInput.value = '';
+    els.filterEvent.value = '';
+    els.filterStatus.value = '';
+    if (isAdmin()) els.filterOwner.value = '';
+    document.querySelectorAll('[data-quick-filter]').forEach((c) => {
+      c.classList.toggle('active', c.dataset.quickFilter === 'all');
+    });
+    renderContacts();
+  }
+
   function getFilteredContacts() {
     const q = els.searchInput.value.trim().toLowerCase();
     const eventId = els.filterEvent.value;
@@ -447,10 +829,19 @@
 
   function renderContacts() {
     const filtered = getFilteredContacts();
+    const filtering = hasActiveFilters();
+
+    if (els.filterResultBar) {
+      els.filterResultBar.classList.toggle('hidden', !filtering);
+      if (filtering) {
+        els.filterResultMeta.textContent = `顯示 ${filtered.length} / ${state.contacts.length} 筆`;
+      }
+    }
 
     if (filtered.length === 0) {
-      els.contactList.innerHTML =
-        '<div class="empty-state">目前沒有符合條件的新朋友名單，點擊「+ 新增新朋友」開始記錄。</div>';
+      els.contactList.innerHTML = filtering
+        ? '<div class="empty-state">找不到符合篩選條件的名單，請試著清除篩選條件。</div>'
+        : '<div class="empty-state">目前還沒有新朋友名單，點擊「+ 新增新朋友」開始記錄。</div>';
       updateBatchSelectionUI(filtered);
       return;
     }
@@ -733,6 +1124,44 @@
     openModal('contactDetailModal');
   }
 
+  function renderQuickContactBar(contact) {
+    if (!els.detailQuickContactBar) return;
+    const info = String(contact.contact_info || '').trim();
+    if (!info) {
+      els.detailQuickContactBar.innerHTML = '';
+      els.detailQuickContactBar.classList.add('hidden');
+      return;
+    }
+
+    const actions = [];
+    actions.push(
+      `<button type="button" class="btn btn-sm btn-outline copy-contact-info-btn" data-copy-text="${escapeHtml(info)}">複製聯絡資訊</button>`
+    );
+
+    if (contact.channel === '手機號碼') {
+      const telClean = info.replace(/[^+\d]/g, '');
+      if (telClean) {
+        actions.push(
+          `<a class="btn btn-sm btn-outline" href="tel:${escapeHtml(telClean)}">撥打電話</a>`
+        );
+      }
+    } else if (contact.channel === 'Email' && info.includes('@')) {
+      actions.push(
+        `<a class="btn btn-sm btn-outline" href="mailto:${escapeHtml(info)}">寄送 Email</a>`
+      );
+    } else if (contact.channel === 'Instagram') {
+      const handle = info.replace(/^@+/, '').replace(/\s+/g, '');
+      if (/^[A-Za-z0-9._]+$/.test(handle)) {
+        actions.push(
+          `<a class="btn btn-sm btn-outline" href="https://instagram.com/${escapeHtml(handle)}" target="_blank" rel="noopener noreferrer">開啟 IG</a>`
+        );
+      }
+    }
+
+    els.detailQuickContactBar.innerHTML = actions.join('');
+    els.detailQuickContactBar.classList.remove('hidden');
+  }
+
   function renderContactDetail(contactId) {
     const contact = state.contacts.find((c) => c.contact_id === contactId);
     if (!contact) return;
@@ -766,6 +1195,8 @@
         </div>`
       )
       .join('');
+
+    renderQuickContactBar(contact);
 
     els.detailTransferBtn.classList.toggle('hidden', contact.status !== '可轉入關懷');
     els.detailUndoTransferBtn.classList.toggle('hidden', contact.status !== '已轉入');
@@ -1045,18 +1476,60 @@
     els.tabContacts.classList.toggle('hidden', tabName !== 'contacts');
     els.tabEvents.classList.toggle('hidden', tabName !== 'events');
     els.tabPartners.classList.toggle('hidden', tabName !== 'partners');
+    updateMobileFabVisibility();
   }
 
   function bindEvents() {
-    // Modal close buttons & backdrop click
+    // Modal close buttons, backdrop click & Escape key
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
     });
     document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
       backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) backdrop.classList.add('hidden');
+        if (e.target === backdrop) closeModal(backdrop.id);
       });
     });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const openModals = Array.from(document.querySelectorAll('.modal-backdrop:not(.hidden)'));
+        if (openModals.length > 0) {
+          closeModal(openModals[openModals.length - 1].id);
+        }
+      }
+    });
+
+    // Redirect sign-in buttons (mobile primary + desktop fallback)
+    if (els.googleRedirectBtn) {
+      els.googleRedirectBtn.addEventListener('click', startGoogleRedirectSignIn);
+    }
+    if (els.googleRedirectFallbackBtn) {
+      els.googleRedirectFallbackBtn.addEventListener('click', startGoogleRedirectSignIn);
+    }
+
+    // Copy URL for in-app browsers
+    if (els.copyAppUrlBtn) {
+      els.copyAppUrlBtn.addEventListener('click', async () => {
+        const ok = await copyToClipboard(window.location.href);
+        showToast(
+          ok ? '已複製網址，請改用 Safari 或 Chrome 開啟' : '請手動複製網址列並用 Safari / Chrome 開啟',
+          ok ? 'success' : 'error'
+        );
+      });
+    }
+
+    // PWA Install buttons
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+      updateInstallButtons();
+    });
+    window.addEventListener('appinstalled', () => {
+      state.deferredInstallPrompt = null;
+      updateInstallButtons();
+      showToast('已成功安裝到您的裝置！', 'success');
+    });
+    if (els.installAppLoginBtn) els.installAppLoginBtn.addEventListener('click', triggerInstallApp);
+    if (els.installAppHeaderBtn) els.installAppHeaderBtn.addEventListener('click', triggerInstallApp);
 
     // Profile setup
     els.profileSetupForm.addEventListener('submit', async (e) => {
@@ -1139,14 +1612,12 @@
       renderContacts();
     });
     els.filterOwner.addEventListener('change', renderContacts);
+    if (els.clearFiltersBtn) {
+      els.clearFiltersBtn.addEventListener('click', clearAllFilters);
+    }
 
-    // Contact list delegation
+    // Contact list delegation (checkbox, detail button, or card tap)
     els.contactList.addEventListener('click', (e) => {
-      const openBtn = e.target.closest('.open-detail-btn');
-      if (openBtn) {
-        openContactDetail(openBtn.dataset.id);
-        return;
-      }
       const cb = e.target.closest('.contact-select-cb');
       if (cb) {
         if (cb.checked) {
@@ -1155,6 +1626,16 @@
           state.selectedContactIds.delete(cb.dataset.id);
         }
         updateBatchSelectionUI();
+        return;
+      }
+      const openBtn = e.target.closest('.open-detail-btn');
+      if (openBtn) {
+        openContactDetail(openBtn.dataset.id);
+        return;
+      }
+      const card = e.target.closest('.contact-card');
+      if (card && !e.target.closest('button, a, input, label')) {
+        openContactDetail(card.dataset.contactId);
       }
     });
 
@@ -1168,8 +1649,11 @@
       renderContacts();
     });
 
-    // Contact form
+    // Contact form (toolbar button + mobile FAB)
     els.newContactBtn.addEventListener('click', () => openContactForm(null));
+    if (els.mobileNewContactFab) {
+      els.mobileNewContactFab.addEventListener('click', () => openContactForm(null));
+    }
     els.cfChannel.addEventListener('change', updateContactInfoRequirement);
     els.contactForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1177,7 +1661,15 @@
     });
     els.forceCreateBtn.addEventListener('click', () => submitContactForm(true));
 
-    // Detail modal actions
+    // Detail modal quick copy & actions
+    if (els.detailQuickContactBar) {
+      els.detailQuickContactBar.addEventListener('click', async (e) => {
+        const copyBtn = e.target.closest('.copy-contact-info-btn');
+        if (!copyBtn) return;
+        const ok = await copyToClipboard(copyBtn.dataset.copyText || '');
+        showToast(ok ? '已複製聯絡資訊' : '複製失敗，請手動選取複製', ok ? 'success' : 'error');
+      });
+    }
     els.detailEditBtn.addEventListener('click', () => {
       const contact = state.contacts.find((c) => c.contact_id === state.activeDetailContactId);
       if (!contact) return;
@@ -1269,15 +1761,37 @@
         updatePartner(p.partner_id, p.role, !active);
       }
     });
+
+    // Check token expiry when returning to PWA/tab from background
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.user && isTokenExpired(state.idToken)) {
+        handleExpiredSession();
+      }
+    });
   }
 
   document.addEventListener('DOMContentLoaded', () => {
     cacheElements();
     bindEvents();
+
+    const oauthResult = consumeOAuthRedirectCallback();
+    if (oauthResult.token) {
+      state.idToken = oauthResult.token;
+      writeStoredToken(state.idToken);
+    } else if (oauthResult.error) {
+      showToast(oauthResult.error, 'error');
+    }
+
+    registerServiceWorker();
+    updateInstallButtons();
     initGoogleSignIn();
-    if (state.idToken) {
+    if (state.idToken && !isTokenExpired(state.idToken)) {
       loadBootstrap();
     } else {
+      if (state.idToken) {
+        state.idToken = '';
+        writeStoredToken('');
+      }
       showView('login');
     }
   });
